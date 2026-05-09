@@ -1,0 +1,394 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <meta name="theme-color" content="#0f172a">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <title>LocalTime — World Clock Map</title>
+
+  <link rel="manifest" href='data:application/manifest+json,{"name":"LocalTime","short_name":"LocalTime","start_url":"./","display":"standalone","background_color":"#0f172a","theme_color":"#1e40af","icons":[{"src":"data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A//www.w3.org/2000/svg%22%20viewBox%3D%220%200%20100%20100%22%3E%3Ctext%20y%3D%22.9em%22%20font-size%3D%2290%22%3E%F0%9F%8C%8D%3C/text%3E%3C/svg%3E","sizes":"any","type":"image/svg+xml"}]}'>
+
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" crossorigin="anonymous">
+
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+    html, body {
+      height: 100%;
+      font-family: system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+      background: #0f172a;
+      overflow: hidden;
+    }
+
+    #map { position: fixed; top: 0; left: 0; right: 0; bottom: 0; cursor: crosshair; }
+
+    /* ── Popup ─────────────────────────────────────────────────────────── */
+    .leaflet-popup-content-wrapper {
+      background: rgba(15, 23, 42, 0.96);
+      color: #e2e8f0;
+      border-radius: 14px;
+      box-shadow: 0 8px 40px rgba(0,0,0,0.7), 0 0 0 1px rgba(255,255,255,0.08);
+      backdrop-filter: blur(12px);
+      -webkit-backdrop-filter: blur(12px);
+    }
+    .leaflet-popup-tip { background: rgba(15, 23, 42, 0.96); }
+    .leaflet-popup-close-button {
+      color: #475569 !important; font-size: 20px !important;
+      top: 10px !important; right: 10px !important;
+      line-height: 1 !important; width: 22px !important; height: 22px !important;
+    }
+    .leaflet-popup-content { margin: 20px 24px 18px; min-width: 220px; }
+
+    .tz-popup { text-align: center; user-select: none; -webkit-user-select: none; }
+    .tz-badge {
+      display: inline-flex; align-items: center; gap: 4px;
+      font-size: 10px; font-weight: 700; text-transform: uppercase; letter-spacing: 1px;
+      color: #38bdf8; background: rgba(56,189,248,0.1); border-radius: 6px;
+      padding: 3px 8px; margin-bottom: 10px;
+    }
+    .tz-zone { font-size: 13px; font-weight: 600; color: #7dd3fc; margin-bottom: 12px; }
+    .tz-time {
+      font-size: 36px; font-weight: 800; color: #f8fafc;
+      letter-spacing: -1.5px; line-height: 1; margin-bottom: 10px;
+      font-variant-numeric: tabular-nums;
+    }
+    .tz-date { font-size: 12px; color: #94a3b8; margin-bottom: 5px; }
+    .tz-offset { font-size: 11px; color: #475569; }
+    .tz-error { font-size: 13px; color: #f87171; padding: 4px 0; }
+
+    /* ── Zone toggle button ────────────────────────────────────────────── */
+    .tz-toggle-btn {
+      display: block;
+      padding: 10px 18px;
+      font-size: 13px;
+      font-weight: 600;
+      font-family: inherit;
+      line-height: 1.4;
+      color: #cbd5e1;
+      background: rgba(15, 23, 42, 0.92);
+      border: 1px solid rgba(255, 255, 255, 0.18);
+      border-radius: 9px;
+      white-space: nowrap;
+      cursor: pointer;
+      box-shadow: 0 2px 12px rgba(0, 0, 0, 0.55);
+      transition: background 0.15s, color 0.15s, border-color 0.15s;
+    }
+    .tz-toggle-btn:hover {
+      background: rgba(30, 41, 59, 0.98);
+      color: #f1f5f9;
+      border-color: rgba(255, 255, 255, 0.3);
+    }
+    .tz-toggle-btn.active {
+      color: #7dd3fc;
+      border-color: rgba(125, 211, 252, 0.45);
+      background: rgba(14, 116, 144, 0.2);
+    }
+
+    /* ── Cursor position panel ────────────────────────────────────────── */
+    #cursor-panel {
+      position: fixed;
+      bottom: 28px;
+      left: 12px;
+      background: rgba(15, 23, 42, 0.92);
+      border: 1px solid rgba(255, 255, 255, 0.08);
+      border-radius: 10px;
+      padding: 10px 14px;
+      pointer-events: none;
+      z-index: 1000;
+      min-width: 180px;
+      backdrop-filter: blur(10px);
+      -webkit-backdrop-filter: blur(10px);
+    }
+    #cursor-panel.hidden { display: none; }
+    .cp-zone { font-size: 11px; font-weight: 600; color: #7dd3fc; margin-bottom: 3px; }
+    .cp-time {
+      font-size: 26px; font-weight: 800; color: #f8fafc;
+      letter-spacing: -1px; line-height: 1; margin-bottom: 6px;
+      font-variant-numeric: tabular-nums;
+    }
+    .cp-stats { font-size: 10px; color: #475569; }
+
+    /* ── Hz rate control ──────────────────────────────────────────────── */
+    .hz-control {
+      background: rgba(15, 23, 42, 0.92);
+      border: 1px solid rgba(255, 255, 255, 0.18);
+      border-radius: 9px;
+      padding: 8px 10px;
+      box-shadow: 0 2px 12px rgba(0, 0, 0, 0.55);
+    }
+    .hz-label {
+      font-size: 10px;
+      font-weight: 600;
+      color: #475569;
+      text-transform: uppercase;
+      letter-spacing: 0.8px;
+      margin-bottom: 6px;
+      text-align: center;
+    }
+    .hz-row { display: flex; gap: 4px; }
+    .hz-btn {
+      padding: 5px 9px;
+      font-size: 11px;
+      font-weight: 600;
+      font-family: inherit;
+      color: #64748b;
+      background: rgba(255, 255, 255, 0.04);
+      border: 1px solid rgba(255, 255, 255, 0.08);
+      border-radius: 5px;
+      cursor: pointer;
+      white-space: nowrap;
+      transition: color 0.12s, background 0.12s, border-color 0.12s;
+    }
+    .hz-btn:hover { color: #94a3b8; background: rgba(255, 255, 255, 0.09); }
+    .hz-btn.active {
+      color: #7dd3fc;
+      background: rgba(56, 189, 248, 0.12);
+      border-color: rgba(56, 189, 248, 0.3);
+    }
+
+    /* ── Hint ──────────────────────────────────────────────────────────── */
+    #hint {
+      position: fixed; bottom: 40px; left: 50%; transform: translateX(-50%);
+      background: rgba(15, 23, 42, 0.88); color: #94a3b8;
+      padding: 9px 20px; border-radius: 999px; font-size: 13px;
+      pointer-events: none; z-index: 1000; white-space: nowrap;
+      backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px);
+      border: 1px solid rgba(255,255,255,0.07); transition: opacity 0.5s ease;
+    }
+    #hint.fade { opacity: 0; }
+  </style>
+</head>
+<body>
+
+<div id="map"></div>
+<div id="cursor-panel" class="hidden"></div>
+<div id="hint">Click anywhere on the map to see local time</div>
+
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin="anonymous"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/moment.js/2.30.1/moment.min.js" crossorigin="anonymous"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/moment-timezone/0.5.45/moment-timezone-with-data-10-year-range.min.js" crossorigin="anonymous"></script>
+
+<script type="module">
+import tzlookup from 'https://esm.sh/tz-lookup@6.1.25';
+
+/* ── Map — CARTO Dark Matter (dark, English labels) ──────────────────── */
+var map = L.map('map', { center: [20, 0], zoom: 2, minZoom: 1, maxZoom: 18 });
+
+L.tileLayer('https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}.png', {
+  attribution:
+    '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors ' +
+    '&copy; <a href="https://carto.com/attributions">CARTO</a>',
+  subdomains: 'abcd',
+  maxZoom: 20,
+}).addTo(map);
+
+/* ── Timezone boundary overlay ───────────────────────────────────────── */
+// Source: Esri SampleServer6 WorldTimeZones MapServer.
+// Verified: CORS open, no auth, tiles return HTTP 200.
+// Tiles are solid-filled zones with UTC offset labels; opacity set to let
+// the dark basemap show through. maxNativeZoom:8 — Leaflet upscales above z=8.
+// Note: this is a demo server; fine for development, not for production.
+var tzTileLayer = L.tileLayer(
+  'https://sampleserver6.arcgisonline.com/arcgis/rest/services/WorldTimeZones/MapServer/tile/{z}/{y}/{x}',
+  {
+    attribution: 'World Time Zones &copy; Esri',
+    maxNativeZoom: 8,
+    maxZoom: 18,
+    opacity: 0.5,
+  }
+);
+
+/* ── Zone toggle control ─────────────────────────────────────────────── */
+var tzVisible = false;
+
+function toggleZones(btn) {
+  if (tzVisible) {
+    map.removeLayer(tzTileLayer);
+    tzVisible = false;
+    btn.textContent = 'Show Timezone Boundaries';
+    btn.classList.remove('active');
+  } else {
+    tzTileLayer.addTo(map);
+    tzVisible = true;
+    btn.textContent = 'Hide Timezone Boundaries';
+    btn.classList.add('active');
+  }
+}
+
+var ZoneToggleControl = L.Control.extend({
+  onAdd: function () {
+    var btn = L.DomUtil.create('button', 'tz-toggle-btn');
+    btn.textContent = 'Show Timezone Boundaries';
+    L.DomEvent.disableClickPropagation(btn);
+    L.DomEvent.disableScrollPropagation(btn);
+    L.DomEvent.on(btn, 'click', function () { toggleZones(btn); });
+    return btn;
+  },
+});
+new ZoneToggleControl({ position: 'topright' }).addTo(map);
+
+/* ── Lookup wrapper — counts every user-initiated tzlookup call ──────── */
+var lookupCount = 0;
+var startTime   = performance.now();
+
+function lookup(lat, lng) {
+  lookupCount++;
+  try { return tzlookup(lat, lng); } catch (_) { return null; }
+}
+
+/* ── Ticker ──────────────────────────────────────────────────────────── */
+var ticker = null;
+function stopTicker() {
+  if (ticker !== null) { clearInterval(ticker); ticker = null; }
+}
+
+/* ── Popup content ───────────────────────────────────────────────────── */
+function buildContent(zoneId) {
+  try {
+    var m      = moment.tz(zoneId);
+    var time   = m.format('HH:mm:ss');
+    var date   = m.format('dddd, MMM D');
+    var offset = m.format('z [UTC]Z');
+    var badge  = zoneId.startsWith('Etc/')
+      ? '<div class="tz-badge">&#127754; Nautical / Ocean</div>'
+      : '';
+    return '<div class="tz-popup">'
+      + badge
+      + '<div class="tz-zone">' + zoneId + '</div>'
+      + '<div class="tz-time">' + time + '</div>'
+      + '<div class="tz-date">' + date + '</div>'
+      + '<div class="tz-offset">' + offset + '</div>'
+      + '</div>';
+  } catch (_) {
+    return '<div class="tz-popup"><div class="tz-error">Unable to determine timezone</div></div>';
+  }
+}
+
+/* ── Click dot ───────────────────────────────────────────────────────── */
+var clickDot = null;
+
+function placeClickDot(latlng) {
+  if (clickDot) map.removeLayer(clickDot);
+  clickDot = L.circleMarker(latlng, {
+    radius:      6,
+    color:       '#f8fafc',
+    weight:      2,
+    fillColor:   '#38bdf8',
+    fillOpacity: 1,
+    interactive: false,
+  }).addTo(map);
+}
+
+/* ── Click handler ───────────────────────────────────────────────────── */
+map.on('click', function (e) {
+  stopTicker();
+  placeClickDot(e.latlng);
+
+  var zoneId = lookup(e.latlng.lat, e.latlng.lng);
+
+  if (!zoneId) {
+    L.popup()
+      .setLatLng(e.latlng)
+      .setContent('<div class="tz-popup"><div class="tz-error">Unable to determine timezone</div></div>')
+      .openOn(map);
+    return;
+  }
+
+  var hint = document.getElementById('hint');
+  if (hint) {
+    hint.classList.add('fade');
+    setTimeout(function () { if (hint.parentNode) hint.parentNode.removeChild(hint); }, 600);
+  }
+
+  var popup = L.popup({ minWidth: 240 })
+    .setLatLng(e.latlng)
+    .setContent(buildContent(zoneId))
+    .openOn(map);
+
+  ticker = setInterval(function () {
+    if (popup.isOpen()) popup.setContent(buildContent(zoneId));
+    else stopTicker();
+  }, 1000);
+});
+
+map.on('popupclose', function () {
+  stopTicker();
+  if (clickDot) { map.removeLayer(clickDot); clickDot = null; }
+});
+
+/* ── Hz rate control (standalone Leaflet control, top-right) ─────────── */
+var cursorIntervalMs = 16; // default: 60 Hz
+
+var HzControl = L.Control.extend({
+  onAdd: function () {
+    var wrap = L.DomUtil.create('div', 'hz-control');
+    var lbl  = L.DomUtil.create('div', 'hz-label', wrap);
+    lbl.textContent = 'Cursor rate';
+    var row  = L.DomUtil.create('div', 'hz-row', wrap);
+
+    [{ label: '60 Hz', ms: 16 },
+     { label: '30 Hz', ms: 33 },
+     { label: '15 Hz', ms: 67 },
+     { label: '10 Hz', ms: 100 }].forEach(function (opt) {
+      var btn = L.DomUtil.create('button', 'hz-btn' + (opt.ms === 16 ? ' active' : ''), row);
+      btn.textContent = opt.label;
+      L.DomEvent.disableClickPropagation(btn);
+      L.DomEvent.on(btn, 'click', function () {
+        cursorIntervalMs = opt.ms;
+        var all = row.querySelectorAll('.hz-btn');
+        for (var i = 0; i < all.length; i++) {
+          all[i].classList.toggle('active', all[i] === btn);
+        }
+      });
+    });
+
+    return wrap;
+  },
+});
+new HzControl({ position: 'topright' }).addTo(map);
+
+/* ── Cursor position panel ───────────────────────────────────────────── */
+var cursorPanel = document.getElementById('cursor-panel');
+var cursorZone  = null;
+var lastMoveMs  = 0;
+
+function refreshCursorPanel() {
+  if (!cursorZone) { cursorPanel.classList.add('hidden'); return; }
+  cursorPanel.classList.remove('hidden');
+
+  var elapsed = (performance.now() - startTime) / 1000;
+  var rate    = elapsed > 0 ? Math.round(lookupCount / elapsed) : 0;
+  var time    = moment.tz(cursorZone).format('HH:mm:ss');
+
+  cursorPanel.innerHTML =
+    '<div class="cp-zone">' + cursorZone + '</div>' +
+    '<div class="cp-time">' + time + '</div>' +
+    '<div class="cp-stats">' +
+      lookupCount.toLocaleString() + ' lookups&nbsp;&nbsp;·&nbsp;&nbsp;' +
+      rate.toLocaleString() + '/s' +
+    '</div>';
+}
+
+map.on('mousemove', function (e) {
+  var now = performance.now();
+  if (now - lastMoveMs < cursorIntervalMs) return;
+  lastMoveMs = now;
+  cursorZone = lookup(e.latlng.lat, e.latlng.lng);
+  refreshCursorPanel();
+});
+
+map.on('mouseout', function () { cursorZone = null; refreshCursorPanel(); });
+
+setInterval(function () { if (cursorZone) refreshCursorPanel(); }, 1000);
+
+/* ── Service worker ──────────────────────────────────────────────────── */
+if ('serviceWorker' in navigator) {
+  navigator.serviceWorker.register('./sw.js').catch(function (err) {
+    console.warn('SW:', err);
+  });
+}
+</script>
+
+</body>
+</html>
